@@ -33,8 +33,10 @@ object KickApi {
         return null
     }
 
+    var diag: String = ""
+
     private fun fail(status: Int, body: String): Nothing =
-        throw Exception("HTTP $status: ${body.replace("\n", " ").take(160)}")
+        throw Exception("HTTP $status: ${body.replace("\n", " ").take(200)}")
 
     // ---------------- Tüm canlı yayınlar (dile göre) ----------------
     suspend fun live(lang: String): List<Stream> = coroutineScope {
@@ -50,6 +52,7 @@ object KickApi {
 
     private suspend fun fetchLive(code: String): List<Stream> {
         val (st, body) = KickWeb.get("/stream/livestreams/$code?page=1&limit=40&sort=desc")
+        diag = "/stream/livestreams/$code -> HTTP $st, ${body.replace("\n", " ").take(200)}"
         if (st != 200) fail(st, body)
         val t = body.trim()
         val arr: JSONArray = if (t.startsWith("[")) JSONArray(t) else {

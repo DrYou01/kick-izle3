@@ -12,7 +12,9 @@ import android.webkit.WebViewClient
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.net.URLDecoder
 import java.util.UUID
@@ -23,8 +25,8 @@ import java.util.concurrent.ConcurrentHashMap
  * Böylece Cloudflare doğrulaması ve giriş çerezleri gerçek tarayıcı gibi çalışır.
  */
 object KickWeb {
-    const val UA = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
-        "(KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+    const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+        "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
     private var webView: WebView? = null
     private val ready = CompletableDeferred<Unit>()
@@ -35,6 +37,11 @@ object KickWeb {
         w.settings.javaScriptEnabled = true
         w.settings.domStorageEnabled = true
         w.settings.userAgentString = UA
+        w.settings.useWideViewPort = true
+        w.settings.loadWithOverviewMode = true
+        w.settings.setSupportZoom(true)
+        w.settings.builtInZoomControls = true
+        w.settings.displayZoomControls = false
         w.settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(w, true)
@@ -83,7 +90,7 @@ object KickWeb {
 
     /** [path] kick.com'a göreli olmalı, örn. "/api/v2/channels/xqc". */
     suspend fun get(path: String, auth: Boolean = false): Pair<Int, String> {
-        withTimeout(30_000) { ready.await() }
+        withTimeoutOrNull(15_000) { ready.await() }
         val id = UUID.randomUUID().toString()
         val d = CompletableDeferred<Pair<Int, String>>()
         pending[id] = d
@@ -95,6 +102,8 @@ object KickWeb {
         withContext(Dispatchers.Main) { webView?.evaluateJavascript(js, null) }
         return try {
             withTimeout(25_000) { d.await() }
+        } catch (e: TimeoutCancellationException) {
+            -1 to "Zaman aşımı: kick.com yanıt vermedi (Cloudflare engeli olabilir)"
         } finally {
             pending.remove(id)
         }

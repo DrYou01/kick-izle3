@@ -143,6 +143,10 @@ fun HomeScreen(vm: MainVM, onOpen: (String, String) -> Unit, onLogin: () -> Unit
             }
         }
         if (vm.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (!vm.loading && vm.error == null && vm.tab == 1 && vm.all.isEmpty()) {
+            Text("Liste boş. Tanı: ${KickApi.diag}", color = Color.Gray,
+                style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(12.dp))
+        }
         vm.error?.let {
             Text("Hata: $it", color = Color(0xFFFF6B6B), modifier = Modifier.padding(12.dp))
         }
