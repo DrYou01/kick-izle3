@@ -39,8 +39,28 @@ object KickApi {
         throw Exception("HTTP $status: ${body.replace("\n", " ").take(200)}")
 
     // ---------------- Tüm canlı yayınlar (dile göre) ----------------
+    private val langNames = mapOf(
+        "tr" to listOf("tr", "turkish", "türkçe", "turkce"),
+        "en" to listOf("en", "english"),
+        "es" to listOf("es", "spanish", "español", "espanol"),
+        "pt" to listOf("pt", "portuguese", "português", "portugues"),
+        "ru" to listOf("ru", "russian", "русский"),
+        "de" to listOf("de", "german", "deutsch"),
+        "fr" to listOf("fr", "french", "français", "francais"),
+        "ar" to listOf("ar", "arabic", "العربية"),
+        "ja" to listOf("ja", "japanese", "日本語"),
+        "ko" to listOf("ko", "korean", "한국어"),
+    )
+
+    private fun langCode(raw: String): String {
+        val l = raw.trim().lowercase()
+        if (l.isEmpty()) return ""
+        for ((code, names) in langNames) if (l in names || l.startsWith("$code-") || l.startsWith("${code}_")) return code
+        return l
+    }
+
     suspend fun live(lang: String): List<Stream> = coroutineScope {
-        val codes = if (lang == "all") languages.map { it.first }.filter { it != "all" } else listOf(lang)
+        val codes = if (lang == "all") langNames.keys.toList() else listOf(lang)
         val results = codes.map { c -> async { runCatching { fetchLive(c) } } }.awaitAll()
         val ok = results.mapNotNull { it.getOrNull() }.flatten()
         if (ok.isEmpty()) {
@@ -51,40 +71,64 @@ object KickApi {
     }
 
     private suspend fun fetchLive(code: String): List<Stream> {
-        val (st, body) = KickWeb.get("/stream/livestreams/$code?page=1&limit=40&sort=desc")
-        diag = "/stream/livestreams/$code -> HTTP $st, ${body.replace("\n", " ").take(200)}"
-        if (st != 200) fail(st, body)
-        val t = body.trim()
-        val arr: JSONArray = if (t.startsWith("[")) JSONArray(t) else {
-            val o = JSONObject(t)
-            o.optJSONArray("data")
-                ?: o.optJSONArray("livestreams")
-                ?: o.optJSONObject("data")?.optJSONArray("livestreams")
-                ?: JSONArray()
-        }
         val out = ArrayList<Stream>()
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            val ch = o.optJSONObject("channel")
-            val user = ch?.optJSONObject("user")
-            val slug = ch?.firstString("slug") ?: o.firstString("slug", "channel_slug") ?: continue
-            val lang = o.firstString("language") ?: ""
-            if (lang.isNotBlank() && !lang.equals(code, true)) continue
-            val thumb = o.optJSONObject("thumbnail")?.firstString("src", "url") ?: o.firstString("thumbnail")
-            val cat = o.optJSONArray("categories")?.optJSONObject(0)?.firstString("name")
-                ?: o.optJSONObject("category")?.firstString("name")
-            out += Stream(
-                slug = slug,
-                title = o.firstString("session_title", "stream_title", "title") ?: slug,
-                streamer = user?.firstString("username") ?: ch?.firstString("username") ?: slug,
-                viewers = o.optInt("viewer_count", 0),
-                language = lang.ifBlank { code },
-                thumb = thumb,
-                avatar = user?.firstString("profile_pic", "profilepic") ?: ch?.firstString("profile_picture"),
-                category = cat,
-            )
+        var seenLangs = mutableSetOf<String>()
+        var total = 0
+        for (page in 1..4) {
+            val (st, body) = KickWeb.get("/stream/livestreams/$code?page=$page&limit=50&sort=desc")
+            if (st != 200) {
+                diag = "/stream/livestreams/$code -> HTTP $st, ${body.replace("\n", " ").take(200)}"
+                if (page == 1) fail(st, body) else break
+            }
+            val arr = parseArray(body)
+            if (arr.length() == 0) break
+            total += arr.length()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val rawLang = o.firstString("language")
+                    ?: o.optJSONObject("channel")?.firstString("language") ?: ""
+                seenLangs += rawLang
+                val lc = langCode(rawLang)
+                if (lc.isNotEmpty() && lc != code) continue
+                parseStream(o, code)?.let { out += it }
+            }
+            if (out.size >= 40) break
         }
+        diag = "/stream/livestreams/$code: $total yayın geldi, ${out.size} eşleşti. Gelen diller: ${seenLangs.take(8)}"
         return out
+    }
+
+    private fun parseArray(body: String): JSONArray {
+        val t = body.trim()
+        if (t.startsWith("[")) return JSONArray(t)
+        val o = JSONObject(t)
+        return o.optJSONArray("data")
+            ?: o.optJSONArray("livestreams")
+            ?: o.optJSONObject("data")?.optJSONArray("livestreams")
+            ?: JSONArray()
+    }
+
+    private fun parseStream(o: JSONObject, code: String): Stream? {
+        val ch = o.optJSONObject("channel")
+        val user = ch?.optJSONObject("user") ?: o.optJSONObject("user")
+        // Kanal adresi: önce channel.slug, sonra kullanıcı adı. Livestream'in kendi "slug"u kanal değildir.
+        val slug = ch?.firstString("slug")
+            ?: o.firstString("channel_slug")
+            ?: user?.firstString("username")?.lowercase()
+            ?: return null
+        val thumb = o.optJSONObject("thumbnail")?.firstString("src", "url") ?: o.firstString("thumbnail")
+        val cat = o.optJSONArray("categories")?.optJSONObject(0)?.firstString("name")
+            ?: o.optJSONObject("category")?.firstString("name")
+        return Stream(
+            slug = slug,
+            title = o.firstString("session_title", "stream_title", "title") ?: slug,
+            streamer = user?.firstString("username") ?: ch?.firstString("username") ?: slug,
+            viewers = o.optInt("viewer_count", o.optInt("viewers", 0)),
+            language = code,
+            thumb = thumb,
+            avatar = user?.firstString("profile_pic", "profilepic") ?: ch?.firstString("profile_picture"),
+            category = cat,
+        )
     }
 
     // ---------------- Takip ettiklerim ----------------

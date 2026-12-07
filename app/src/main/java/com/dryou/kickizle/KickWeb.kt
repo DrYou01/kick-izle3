@@ -73,6 +73,16 @@ object KickWeb {
         }
     }
 
+    /** Elle yapıştırılan token'ı çerez olarak kaydeder. */
+    fun setManualToken(token: String) {
+        val t = token.trim().removePrefix("session_token=").trim()
+        if (t.isEmpty()) return
+        val enc = java.net.URLEncoder.encode(java.net.URLDecoder.decode(t, "UTF-8"), "UTF-8")
+        val cm = CookieManager.getInstance()
+        cm.setCookie("https://kick.com", "session_token=$enc; Domain=.kick.com; Path=/; Secure")
+        cm.flush()
+    }
+
     fun sessionToken(): String? {
         val cookies = CookieManager.getInstance().getCookie("https://kick.com") ?: return null
         val part = cookies.split(";").map { it.trim() }

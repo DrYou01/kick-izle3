@@ -216,21 +216,71 @@ fun StreamCard(s: Stream, onClick: () -> Unit) {
 @Composable
 fun LoginScreen(onDone: () -> Unit) {
     BackHandler(onBack = onDone)
+    var tokenMode by remember { mutableStateOf(false) }
+    var token by remember { mutableStateOf("") }
+    var webRef by remember { mutableStateOf<WebView?>(null) }
+
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Kick hesabınla giriş yap, sonra Bitti'ye bas.", modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.bodySmall)
-            Button(onClick = onDone) { Text("Bitti") }
+        Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedButton(onClick = { tokenMode = !tokenMode }, contentPadding = PaddingValues(horizontal = 10.dp)) {
+                Text(if (tokenMode) "Siteye dön" else "Token ile giriş")
+            }
+            if (!tokenMode) OutlinedButton(onClick = { webRef?.reload() },
+                contentPadding = PaddingValues(horizontal = 10.dp)) { Text("Yenile") }
+            Spacer(Modifier.weight(1f))
+            Button(onClick = {
+                if (tokenMode && token.isNotBlank()) KickWeb.setManualToken(token)
+                android.webkit.CookieManager.getInstance().flush()
+                onDone()
+            }) { Text("Bitti") }
         }
-        AndroidView(
-            factory = { c ->
-                WebView(c).apply {
-                    KickWeb.configure(this)
-                    webViewClient = WebViewClient()
-                    loadUrl("https://kick.com/")
-                }
-            },
-            modifier = Modifier.fillMaxSize(),
-        )
+        if (tokenMode) {
+            Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Bilgisayarda Brave ile kick.com'a giriş yap. F12 → Application → Cookies → https://kick.com " +
+                    "→ session_token satırının Value değerini kopyala ve buraya yapıştır.",
+                    style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(value = token, onValueChange = { token = it },
+                    label = { Text("session_token") }, modifier = Modifier.fillMaxWidth(), minLines = 3)
+                Text("Sonra yukarıdaki Bitti'ye bas.", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+            }
+        } else {
+            Text("Sağ üstteki 'Log In' / 'Giriş' düğmesine bas. Sayfa küçükse iki parmakla yakınlaştır. " +
+                "Giriş ekranı açılmazsa 'Token ile giriş'i kullan.",
+                style = MaterialTheme.typography.labelSmall, color = Color.Gray,
+                modifier = Modifier.padding(horizontal = 8.dp))
+            AndroidView(
+                factory = { c ->
+                    WebView(c).apply {
+                        KickWeb.configure(this)
+                        settings.javaScriptCanOpenWindowsAutomatically = true
+                        settings.setSupportMultipleWindows(true)
+                        settings.databaseEnabled = true
+                        settings.mediaPlaybackRequiresUserGesture = true
+                        webViewClient = WebViewClient()
+                        webChromeClient = object : android.webkit.WebChromeClient() {
+                            override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean,
+                                                        resultMsg: android.os.Message): Boolean {
+                                // Açılır pencereleri (giriş/captcha) aynı ekranda aç
+                                val popup = WebView(view.context)
+                                KickWeb.configure(popup)
+                                popup.webViewClient = object : WebViewClient() {
+                                    override fun shouldOverrideUrlLoading(v: WebView,
+                                        r: android.webkit.WebResourceRequest): Boolean {
+                                        view.loadUrl(r.url.toString()); return true
+                                    }
+                                }
+                                (resultMsg.obj as WebView.WebViewTransport).webView = popup
+                                resultMsg.sendToTarget()
+                                return true
+                            }
+                        }
+                        loadUrl("https://kick.com/")
+                        webRef = this
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
     }
 }
