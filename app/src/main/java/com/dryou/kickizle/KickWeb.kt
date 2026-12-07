@@ -114,7 +114,9 @@ object KickWeb {
         if (body != null) headers.put("Content-Type", "application/json")
         if (auth) sessionToken()?.let { headers.put("Authorization", "Bearer $it") }
         val bodyJs = if (body != null) ",body:${JSONObject.quote(body)}" else ""
-        val js = "fetch(${JSONObject.quote(path)},{method:'$method',headers:$headers,credentials:'include'$bodyJs})" +
+        // Başka alan adına (web.kick.com) giden isteklerde çerez gönderme
+        val cred = if (path.startsWith("http")) "omit" else "include"
+        val js = "fetch(${JSONObject.quote(path)},{method:'$method',headers:$headers,credentials:'$cred'$bodyJs})" +
             ".then(function(r){return r.text().then(function(t){Android.onResult(${JSONObject.quote(id)},r.status,t);});})" +
             ".catch(function(e){Android.onResult(${JSONObject.quote(id)},0,String(e));});"
         withContext(Dispatchers.Main) { webView?.evaluateJavascript(js, null) }
