@@ -42,6 +42,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.max
 
 data class QualityOpt(val label: String, val height: Int, val groupIndex: Int, val trackIndex: Int)
@@ -93,6 +94,12 @@ fun PlayerScreen(slug: String, name: String, onBack: () -> Unit) {
     var modeMenu by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
     var dragValue by remember { mutableFloatStateOf(0f) }
+
+    var chatroomId by remember { mutableStateOf<Long?>(null) }
+    val messages = remember { mutableStateListOf<ChatMsg>() }
+    var chatStatus by remember { mutableStateOf("") }
+    var chatOpen by remember { mutableStateOf(false) }
+    var portraitTab by remember { mutableIntStateOf(0) }
 
     val player = remember {
         ExoPlayer.Builder(context)
@@ -201,11 +208,35 @@ fun PlayerScreen(slug: String, name: String, onBack: () -> Unit) {
 
     LaunchedEffect(slug) {
         try {
-            url = KickApi.playbackUrl(slug)
+            val info = KickApi.channelInfo(slug)
+            chatroomId = info.chatroomId
+            url = info.playbackUrl
                 ?: throw Exception("Yayın adresi bulunamadı (kanal çevrimdışı olabilir).")
         } catch (e: Exception) {
             err = e.message ?: e.toString()
         }
+    }
+
+    DisposableEffect(chatroomId) {
+        val id = chatroomId
+        if (id == null) {
+            onDispose { }
+        } else {
+            val chat = KickChat(
+                onMessage = { m ->
+                    messages.add(m)
+                    while (messages.size > 300) messages.removeAt(0)
+                },
+                onStatus = { chatStatus = it },
+            )
+            chat.connect(id)
+            onDispose { chat.close() }
+        }
+    }
+
+    val sendMsg: suspend (String) -> String? = { t ->
+        val id = chatroomId
+        if (id == null) "Sohbet odası bulunamadı" else KickApi.sendChat(id, t)
     }
 
     LaunchedEffect(url, mode) {
@@ -387,7 +418,12 @@ fun PlayerScreen(slug: String, name: String, onBack: () -> Unit) {
                         }
                         Text(behind, color = Color.LightGray, style = MaterialTheme.typography.labelSmall,
                             modifier = Modifier.weight(1f))
-                        if (full) ModeButton()
+                        if (full) {
+                            TextButton(onClick = { chatOpen = !chatOpen; poke() }) {
+                                Text(if (chatOpen) "Sohbeti gizle" else "Sohbet", color = Color.White)
+                            }
+                            ModeButton()
+                        }
                         QualityButton()
                         TextButton(onClick = { if (full) exitFullscreen() else enterFullscreen(); poke() }) {
                             Text(if (full) "Küçült" else "Tam ekran", color = Color.White)
@@ -399,35 +435,47 @@ fun PlayerScreen(slug: String, name: String, onBack: () -> Unit) {
     }
 
     if (full) {
-        VideoArea(Modifier.fillMaxSize())
+        Row(Modifier.fillMaxSize().background(Color.Black)) {
+            VideoArea(Modifier.weight(1f).fillMaxHeight())
+            if (chatOpen) {
+                ChatPanel(Modifier.width(320.dp).fillMaxHeight(), messages, chatStatus, sendMsg)
+            }
+        }
     } else {
         Column(Modifier.fillMaxSize()) {
             VideoArea(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
-            // Dikey modda video altındaki bilgi ve ayarlar
-            Column(
-                Modifier.verticalScroll(rememberScrollState()).padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    "Gecikme: $latText   ·   Hız: ${"%.2f".format(speed)}x   ·   Takılma: $stalls",
-                    color = KickGreen, style = MaterialTheme.typography.labelLarge,
-                )
-                if (durMs > 0) Text("Geri sarılabilir pencere: ${fmtSec(durMs)}",
-                    color = Color.Gray, style = MaterialTheme.typography.labelSmall)
+            TabRow(selectedTabIndex = portraitTab) {
+                Tab(selected = portraitTab == 0, onClick = { portraitTab = 0 }, text = { Text("Sohbet") })
+                Tab(selected = portraitTab == 1, onClick = { portraitTab = 1 }, text = { Text("Ayarlar") })
+            }
+            if (portraitTab == 0) {
+                ChatPanel(Modifier.weight(1f).fillMaxWidth(), messages, chatStatus, sendMsg)
+            } else {
+                Column(
+                    Modifier.verticalScroll(rememberScrollState()).padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        "Gecikme: $latText   ·   Hız: ${"%.2f".format(speed)}x   ·   Takılma: $stalls",
+                        color = KickGreen, style = MaterialTheme.typography.labelLarge,
+                    )
+                    if (durMs > 0) Text("Geri sarılabilir pencere: ${fmtSec(durMs)}",
+                        color = Color.Gray, style = MaterialTheme.typography.labelSmall)
 
-                Text("Gecikme modu", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    LatencyMode.entries.forEach { m ->
-                        FilterChip(selected = mode == m, onClick = { mode = m }, label = { Text(m.label) })
+                    Text("Gecikme modu", style = MaterialTheme.typography.labelMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LatencyMode.entries.forEach { m ->
+                            FilterChip(selected = mode == m, onClick = { mode = m }, label = { Text(m.label) })
+                        }
                     }
-                }
-                Text("Takılma artıyorsa bir üst moda geç. Düşük mod internetine ve yayına göre takılabilir.",
-                    color = Color.Gray, style = MaterialTheme.typography.labelSmall)
+                    Text("Takılma artıyorsa bir üst moda geç. Düşük mod internetine ve yayına göre takılabilir.",
+                        color = Color.Gray, style = MaterialTheme.typography.labelSmall)
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { player.seekTo(max(0, player.currentPosition - 30_000)) }) { Text("-30 sn") }
-                    OutlinedButton(onClick = { scale = 1f; offset = Offset.Zero }) {
-                        Text("Zoom sıfırla (${"%.1f".format(scale)}x)")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { player.seekTo(max(0, player.currentPosition - 30_000)) }) { Text("-30 sn") }
+                        OutlinedButton(onClick = { scale = 1f; offset = Offset.Zero }) {
+                            Text("Zoom sıfırla (${"%.1f".format(scale)}x)")
+                        }
                     }
                 }
             }

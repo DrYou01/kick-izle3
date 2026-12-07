@@ -98,15 +98,23 @@ object KickWeb {
         CookieManager.getInstance().flush()
     }
 
+    suspend fun get(path: String, auth: Boolean = false): Pair<Int, String> =
+        request("GET", path, null, auth)
+
+    suspend fun post(path: String, jsonBody: String, auth: Boolean = true): Pair<Int, String> =
+        request("POST", path, jsonBody, auth)
+
     /** [path] kick.com'a göreli olmalı, örn. "/api/v2/channels/xqc". */
-    suspend fun get(path: String, auth: Boolean = false): Pair<Int, String> {
+    private suspend fun request(method: String, path: String, body: String?, auth: Boolean): Pair<Int, String> {
         withTimeoutOrNull(15_000) { ready.await() }
         val id = UUID.randomUUID().toString()
         val d = CompletableDeferred<Pair<Int, String>>()
         pending[id] = d
         val headers = JSONObject().put("Accept", "application/json")
+        if (body != null) headers.put("Content-Type", "application/json")
         if (auth) sessionToken()?.let { headers.put("Authorization", "Bearer $it") }
-        val js = "fetch(${JSONObject.quote(path)},{headers:$headers,credentials:'include'})" +
+        val bodyJs = if (body != null) ",body:${JSONObject.quote(body)}" else ""
+        val js = "fetch(${JSONObject.quote(path)},{method:'$method',headers:$headers,credentials:'include'$bodyJs})" +
             ".then(function(r){return r.text().then(function(t){Android.onResult(${JSONObject.quote(id)},r.status,t);});})" +
             ".catch(function(e){Android.onResult(${JSONObject.quote(id)},0,String(e));});"
         withContext(Dispatchers.Main) { webView?.evaluateJavascript(js, null) }

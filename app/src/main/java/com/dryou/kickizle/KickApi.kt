@@ -164,10 +164,22 @@ object KickApi {
             .sortedWith(compareByDescending<Stream> { it.live }.thenByDescending { it.viewers })
     }
 
-    // ---------------- Oynatma adresi ----------------
-    suspend fun playbackUrl(slug: String): String? {
+    // ---------------- Kanal bilgisi (oynatma adresi + sohbet odası) ----------------
+    data class ChannelInfo(val playbackUrl: String?, val chatroomId: Long?)
+
+    suspend fun channelInfo(slug: String): ChannelInfo {
         val (st, body) = KickWeb.get("/api/v2/channels/$slug", auth = true)
         if (st != 200) fail(st, body)
-        return JSONObject(body.trim()).firstString("playback_url")
+        val o = JSONObject(body.trim())
+        val room = o.optJSONObject("chatroom")?.optLong("id", 0L)?.takeIf { it > 0 }
+        return ChannelInfo(o.firstString("playback_url"), room)
+    }
+
+    /** Başarılıysa null, değilse hata metni döner. */
+    suspend fun sendChat(chatroomId: Long, text: String): String? {
+        if (!KickWeb.isLoggedIn()) return "Yazmak için giriş yapmalısın."
+        val body = JSONObject().put("content", text).put("type", "message").toString()
+        val (st, resp) = KickWeb.post("/api/v2/messages/send/$chatroomId", body)
+        return if (st in 200..299) null else "Gönderilemedi (HTTP $st): ${resp.replace("\n", " ").take(140)}"
     }
 }
